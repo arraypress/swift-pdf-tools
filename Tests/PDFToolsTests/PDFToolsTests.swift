@@ -184,6 +184,57 @@ final class PDFToolsTests: XCTestCase {
         XCTAssertTrue(try PDFTools.open(kept).page(at: 0)!.string!.contains("Hello"))
     }
 
+    /// Every page used to be redrawn as one picture, so a smaller deck was a deck nobody could search.
+    func testCompressKeepsWordsLinksAndFields() throws {
+        let deck = try Fixtures.deckPDF(in: dir)
+        let bytes = try Data(contentsOf: deck).count
+        let out = dir.appendingPathComponent("deck-small.pdf")
+        let report = try PDFTools.compress(try PDFTools.open(deck), originalBytes: bytes, to: out, dpi: 100, quality: 0.5)
+        XCTAssertTrue(report.keptCompressed)
+        XCTAssertLessThan(report.compressed, bytes / 4)
+
+        let small = try PDFTools.open(out)
+        XCTAssertEqual(small.pageCount, 2)
+        XCTAssertTrue(small.page(at: 0)!.string!.contains("Selectable words, slide 1"))
+        XCTAssertTrue(small.page(at: 1)!.string!.contains("Selectable words, slide 2"))
+        let annotations = small.page(at: 0)!.annotations
+        XCTAssertEqual(annotations.compactMap(\.url?.absoluteString), ["https://example.com/"])
+        XCTAssertEqual(annotations.compactMap(\.fieldName), ["Name"])
+        XCTAssertEqual(small.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, "Quarterly")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }, [])
+    }
+
+    func testLowerDpiAndQualityMakeASmallerFile() throws {
+        let deck = try Fixtures.deckPDF(in: dir)
+        let bytes = try Data(contentsOf: deck).count
+        func size(_ dpi: Double, _ quality: Double) throws -> Int {
+            try PDFTools.compress(try PDFTools.open(deck), originalBytes: bytes, to: dir.appendingPathComponent("s.pdf"),
+                                  dpi: dpi, quality: quality).compressed
+        }
+        let usual = try size(150, 0.7)
+        XCTAssertLessThan(try size(72, 0.7), usual)
+        XCTAssertLessThan(try size(150, 0.2), usual)
+    }
+
+    func testCompressKeepsAPassword() throws {
+        let deck = try Fixtures.deckPDF(in: dir)
+        let locked = dir.appendingPathComponent("locked.pdf"), out = dir.appendingPathComponent("locked-small.pdf")
+        try PDFTools.write(try PDFTools.open(deck), to: locked, options: [.userPasswordOption: "pw", .ownerPasswordOption: "own"])
+        let document = try XCTUnwrap(PDFDocument(url: locked))
+        XCTAssertTrue(document.unlock(withPassword: "pw"))
+        _ = try PDFTools.compress(document, originalBytes: try Data(contentsOf: locked).count, to: out)
+        XCTAssertTrue(try XCTUnwrap(PDFDocument(url: out)).isLocked)
+    }
+
+    func testFlattenTurnsWordsIntoPicture() throws {
+        let deck = try Fixtures.deckPDF(in: dir)
+        let out = dir.appendingPathComponent("flat.pdf")
+        let report = try PDFTools.flatten(try PDFTools.open(deck), originalBytes: try Data(contentsOf: deck).count, to: out,
+                                          dpi: 100, quality: 0.5)
+        XCTAssertTrue(report.keptCompressed)
+        XCTAssertEqual(try PDFTools.open(out).page(at: 0)?.string ?? "", "")
+    }
+
     func testFormListFillAndPersist() throws {
         let url = try Fixtures.formPDF(in: dir)
         let doc = try PDFTools.open(url)

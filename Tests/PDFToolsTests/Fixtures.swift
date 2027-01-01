@@ -73,6 +73,38 @@ enum Fixtures {
         return url
     }
 
+    /// Two pages that each hold words and a large lossless picture, as a slide deck does. The first has a
+    /// link and a form field, and the document has a title.
+    static func deckPDF(in dir: URL) throws -> URL {
+        let noise = PDFDocument(url: try noisePDF(in: dir))!
+        let picture = try PDFTools.render(noise, page: 0, dpi: 200)
+        let url = dir.appendingPathComponent("deck.pdf")
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let context = CGContext(url as CFURL, mediaBox: &box, nil)!
+        let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+        for page in 1...2 {
+            context.beginPDFPage(nil)
+            context.draw(picture, in: CGRect(x: 72, y: 72, width: 400, height: 500))
+            context.textPosition = CGPoint(x: 72, y: 700)
+            CTLineDraw(PDFTools.line("Selectable words, slide \(page)", font: font, color: CGColor(gray: 0, alpha: 1)), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let document = PDFDocument(url: url)!
+        let link = PDFAnnotation(bounds: CGRect(x: 72, y: 690, width: 200, height: 24), forType: .link, withProperties: nil)
+        link.url = URL(string: "https://example.com/")
+        document.page(at: 0)!.addAnnotation(link)
+        let field = PDFAnnotation(bounds: CGRect(x: 72, y: 620, width: 200, height: 24), forType: .widget, withProperties: nil)
+        field.widgetFieldType = .text
+        field.fieldName = "Name"
+        field.widgetStringValue = "Ada"
+        document.page(at: 0)!.addAnnotation(field)
+        document.documentAttributes = [PDFDocumentAttribute.titleAttribute: "Quarterly"]
+        let finished = dir.appendingPathComponent("deck-finished.pdf")
+        document.write(to: finished)
+        return finished
+    }
+
     /// A solid red 200×80 "signature" PNG.
     static func signaturePNG(in dir: URL) throws -> URL {
         let url = dir.appendingPathComponent("sig.png")

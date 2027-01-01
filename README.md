@@ -21,12 +21,13 @@ print("signed page \(where.page) at \(where.rect)")   // points, top-left origin
 - 🔍 **Content** — `text`, and `find`, which answers *where* text sits: page + rectangle in points with a top-left origin. That rectangle is what turns "above the signature line" into coordinates
 - 📝 **Forms** — `fields` and `fill`; widget values persist through save
 - 🔐 **Security** — `protect` (user + owner password) and `unlocked`: writing an unlocked `PDFDocument` back to disk *keeps* its encryption, so the password-free copy comes from moving the pages into a fresh document
-- 🖼️ **Raster** — `render` pages to images, `fromImages` (a4 / letter / fit), and `compress`: honest re-rendering to JPEG that writes **whichever version is smaller** and says which it kept
+- 🖼️ **Raster** — `render` pages to images, `fromImages` (a4 / letter / fit), `compress`, which shrinks the pictures and leaves the words alone, and `flatten`, which turns each page into one picture; both write **whichever version is smaller** and say which they kept
 
 ## The honest notes
 
 - A signature placed here is a **stamped image**, flattened into the page — not a cryptographic signature.
-- `compress` rasterises: scans and image decks shrink, text stops being selectable, and a vector-text PDF (already small) comes back with `keptCompressed == false` and its original bytes.
+- `compress` (macOS) stores pictures as JPEG at the resolution you ask for. Words stay selectable, and links, form fields, notes and a password stay. A file with no large pictures often grows when rewritten, so it comes back with `keptCompressed == false` and its original content. Known cost: a few characters that share a shape with another one (日 and its look-alike ⽇) can come back as the other.
+- `flatten` rasterises: nothing stays selectable. It is for drawings so dense that a picture of them is smaller.
 - Overlays re-render the document; extraction still works on the output (tested), but the file is a new drawing of the old pages. The pages' own annotations are carried across **live** — notes keep their words, links stay links, form fields stay fillable — rather than flattened into pictures of themselves, which is what used to happen.
 
 ## Measured

@@ -5,15 +5,18 @@
 //  Created by David Sherlock on 2026.
 //
 //  Where pages meet pixels: rendering pages out as images, building a
-//  PDF from images, and compression — which here is honest re-rendering
-//  to JPEG at a chosen density. That suits the files people actually
-//  need shrunk (scans and image-heavy decks); a vector-text PDF would
-//  come out BIGGER, so the caller is told which version was kept.
+//  PDF from images, and making one smaller. Smaller comes two ways:
+//  shrinking the pictures and leaving the words alone, or turning each
+//  page into one picture. Either can come out BIGGER, so the caller is
+//  told which version was kept.
 //
 
 import Foundation
 import ImageIO
 import PDFKit
+#if os(macOS)
+import Quartz
+#endif
 import UniformTypeIdentifiers
 
 public extension PDFTools {
@@ -120,13 +123,67 @@ public extension PDFTools {
         public let keptCompressed: Bool
     }
 
-    /// Re-renders the document to JPEG pages at `dpi` and `quality`,
-    /// writing whichever version is SMALLER to `output`.
+    #if os(macOS)
+    /// Stores the document's pictures as JPEG at `dpi` and `quality`, writing
+    /// whichever version is SMALLER to `output`.
     ///
-    /// Rasterising is the honest trade: text stops being selectable, and
-    /// scans shrink dramatically. A vector-text PDF usually grows — then
-    /// the original is written and the report says so.
+    /// Only pictures change: words stay words, so they can still be selected,
+    /// searched and read aloud, and links, form fields, notes and a password
+    /// stay too. Pages that hold no large picture have nothing to give, and
+    /// often grow — then the original is written and the report says so.
+    ///
+    /// One known cost: a few characters that share a shape with another one
+    /// (日 and its look-alike ⽇) can come back as the other.
     static func compress(_ document: PDFDocument, originalBytes: Int, to output: URL,
+                         dpi: Double = 150, quality: Double = 0.7) throws -> CompressReport {
+        guard (36...600).contains(dpi) else { throw PDFToolsError.badValue("--dpi is 36…600") }
+        guard (0.05...1).contains(quality) else { throw PDFToolsError.badValue("--quality is 0.05…1") }
+        guard let filter = QuartzFilter(properties: shrinkingPictures(dpi: dpi, quality: quality)) else {
+            throw PDFToolsError.writeFailed("macOS refused the picture filter")
+        }
+        // Written beside the result and moved into place, so a run that fails leaves nothing half-made.
+        let draft = output.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: draft) }
+        guard document.write(to: draft, withOptions: [PDFDocumentWriteOption(rawValue: "QuartzFilter"): filter]),
+              let data = try? Data(contentsOf: draft) else {
+            throw PDFToolsError.writeFailed("Could not write \(output.path)")
+        }
+        return try keepSmaller(data, than: originalBytes, of: document, at: output)
+    }
+
+    /// The settings Preview's "Reduce File Size" is made of, with our own resolution and quality.
+    private static func shrinkingPictures(dpi: Double, quality: Double) -> [String: Any] {
+        ["Name": "Shrink pictures", "FilterType": 1, "Domains": ["Applications": true, "Printing": true],
+         "FilterData": ["ColorSettings": ["ImageSettings": [
+             "ImageCompression": "ImageJPEGCompress", "Compression Quality": quality,
+             "ImageScaleSettings": ["ImageResolution": Int(dpi), "ImageScaleFactor": 0, "ImageScaleInterpolate": true,
+                                    "ImageSizeMax": 0, "ImageSizeMin": 128],
+         ]]]]
+    }
+    #endif
+
+    private static func keepSmaller(_ data: Data, than originalBytes: Int, of document: PDFDocument,
+                                    at output: URL) throws -> CompressReport {
+        let smaller = data.count < originalBytes
+        if smaller {
+            do { try data.write(to: output, options: .atomic) } catch {
+                throw PDFToolsError.writeFailed("Could not write \(output.path)")
+            }
+        } else {
+            // The original was already smaller — keep it, and say so.
+            try write(document, to: output)
+        }
+        return CompressReport(before: originalBytes, compressed: data.count, keptCompressed: smaller)
+    }
+
+    /// Re-renders every page as one JPEG at `dpi` and `quality`, writing
+    /// whichever version is SMALLER to `output`.
+    ///
+    /// The words become part of the picture: no selecting, no searching, no
+    /// links. ``compress(_:originalBytes:to:dpi:quality:)`` keeps them, and is
+    /// what to reach for first; this is for drawings with so many lines that a
+    /// picture of them is smaller.
+    static func flatten(_ document: PDFDocument, originalBytes: Int, to output: URL,
                          dpi: Double = 150, quality: Double = 0.7) throws -> CompressReport {
         guard (36...600).contains(dpi) else { throw PDFToolsError.badValue("--dpi is 36…600") }
         guard (0.05...1).contains(quality) else { throw PDFToolsError.badValue("--quality is 0.05…1") }
@@ -161,15 +218,6 @@ public extension PDFTools {
             context.endPDFPage()
         }
         context.closePDF()
-        let compressed = data.length
-        if compressed < originalBytes {
-            guard data.write(to: output, atomically: true) else {
-                throw PDFToolsError.writeFailed("Could not write \(output.path)")
-            }
-            return CompressReport(before: originalBytes, compressed: compressed, keptCompressed: true)
-        }
-        // The original was already smaller — keep it, and say so.
-        try write(document, to: output)
-        return CompressReport(before: originalBytes, compressed: compressed, keptCompressed: false)
+        return try keepSmaller(data as Data, than: originalBytes, of: document, at: output)
     }
 }
