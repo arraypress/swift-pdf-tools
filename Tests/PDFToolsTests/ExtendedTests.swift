@@ -42,6 +42,30 @@ final class ExtendedTests: XCTestCase {
     }
 
     @MainActor
+    func testEachMarginIsItsOwn() async throws {
+        let html = dir.appendingPathComponent("margins.html")
+        try "<html><head><style>html,body{margin:0;background:#F00;-webkit-print-color-adjust:exact}div{height:2000px}</style></head><body><div></div></body></html>"
+            .write(to: html, atomically: true, encoding: .utf8)
+        let margins = PDFTools.HTMLMargins(top: 20, left: 40, bottom: 60, right: 80)
+        let data = try await PDFTools.renderHTML(html, options: .init(pageSize: CGSize(width: 400, height: 300), margins: margins, settle: 0))
+        let doc = try XCTUnwrap(PDFDocument(data: data))
+        let page = try PDFTools.render(doc, page: 0, dpi: 72)
+        for (x, y) in [(44, 150), (316, 150), (200, 24), (200, 232)] { XCTAssertEqual(Fixtures.pixel(page, x: x, y: y), [255, 0, 0], "\(x), \(y)") }
+        for (x, y) in [(36, 150), (324, 150), (200, 16), (200, 244)] { XCTAssertEqual(Fixtures.pixel(page, x: x, y: y), [255, 255, 255], "\(x), \(y)") }
+    }
+
+    @MainActor
+    func testScriptsRunUnlessToldNotTo() async throws {
+        let html = dir.appendingPathComponent("script.html")
+        try "<html><body><p id=\"a\">BEFORE</p><script>document.getElementById('a').textContent = 'AFTER'</script></body></html>".write(to: html, atomically: true, encoding: .utf8)
+        for (runs, word) in [(true, "AFTER"), (false, "BEFORE")] {
+            let data = try await PDFTools.renderHTML(html, options: .init(margin: 36, settle: 0.1, runsScripts: runs))
+            let doc = try XCTUnwrap(PDFDocument(data: data))
+            XCTAssertTrue(try PDFTools.text(doc).contains(word), word)
+        }
+    }
+
+    @MainActor
     func testHTMLPaginatesOntoAnExactPageSize() async throws {
         let html = dir.appendingPathComponent("slides.html")
         let slides = (1...3).map { "<div class=\"slide\">SLIDEPROBE \($0)</div>" }.joined()

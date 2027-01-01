@@ -28,7 +28,7 @@ print("signed page \(where.page) at \(where.rect)")   // points, top-left origin
 - A signature placed here is a **stamped image**, flattened into the page — not a cryptographic signature.
 - `compress` (macOS) stores pictures as JPEG at the resolution you ask for. Words stay selectable, and links, form fields, notes and a password stay. A file with no large pictures often grows when rewritten, so it comes back with `keptCompressed == false` and its original content. Known cost: a few characters that share a shape with another one (日 and its look-alike ⽇) can come back as the other.
 - `flatten` rasterises: nothing stays selectable. It is for drawings so dense that a picture of them is smaller.
-- Overlays re-render the document; extraction still works on the output (tested), but the file is a new drawing of the old pages. The pages' own annotations are carried across **live** — notes keep their words, links stay links, form fields stay fillable — rather than flattened into pictures of themselves, which is what used to happen.
+- Overlays re-render the document; extraction still works on the output (tested), but the file is a new drawing of the old pages. The pages' own annotations are carried across **live** — notes keep their words, links stay links, form fields stay fillable — rather than flattened into pictures of themselves, which is what used to happen. Links from one page to another, the table of contents at every level, and the title and author come across too. PDFKit saves neither links nor contents when they are added to a finished page, so both are written by Core Graphics.
 
 ## Measured
 
@@ -46,6 +46,8 @@ print("signed page \(where.page) at \(where.rect)")   // points, top-left origin
   — one CSS pixel to the point. WebKit's print path lays a page out 1.25×
   wide and shrinks it to fit, so left alone a 960px slide filled 768 points
   of a 960-point page; an exact page zooms by the same factor to undo it.
+  `margins` sets each side on its own, and `runsScripts: false` turns
+  scripts off for a page that came from a stranger's file.
 - **Compare** — pages rendered at one density and diffed per pixel with a
   small tolerance (antialiasing is not "change"), regions counted on a
   coarse grid; pages only one document has count as added/removed.
@@ -63,7 +65,9 @@ print("signed page \(where.page) at \(where.rect)")   // points, top-left origin
   because PDFKit's save drops a changed `outlineRoot` in every permutation
   on current macOS (probed: assign before/after building, `write(to:)`,
   `dataRepresentation()`, from URL and from data). The price is a
-  re-render, the same trade as the overlay verbs.
+  re-render, the same trade as the overlay verbs. It goes through the same
+  engine, so the entries already there keep their depth and the notes,
+  links and fields on the pages stay live.
 - **Field authoring** — `addField` (text, checkbox, choice). The ORDER is
   load-bearing: a field name set before the field type is discarded by the
   save and the field reopens as "text0" — type first, name second.

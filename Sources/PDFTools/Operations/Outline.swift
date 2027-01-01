@@ -11,11 +11,11 @@
 //  `dataRepresentation()`, documents from URL and from data; the outline
 //  survives none of them). `CGPDFContextSetOutline` survives, at the
 //  overlay engine's usual price: the output is a re-rendered document.
-//  Building supports flat entries plus one nesting level ("Parent>Child")
-//  — deep hierarchies are an authoring-tool job.
+//  What a document already had is kept at every level. What is added is
+//  flat, or one level down ("Parent>Child") — deep hierarchies are an
+//  authoring-tool job.
 //
 
-import CoreGraphics
 import Foundation
 import PDFKit
 
@@ -47,23 +47,14 @@ public extension PDFTools {
     }
 
     /// A copy of the document carrying the given outline entries on top of
-    /// what it already had (one existing nesting level is preserved).
+    /// what it already had.
     ///
     /// Entries are `(title, page)` flat, or a title of `"Parent>Child"` to
     /// nest one level under `Parent` (created on the child's page when it
     /// does not exist yet). The copy is RE-RENDERED — same trade as the
     /// overlay verbs, and the reason the outline actually persists.
     static func addOutline(_ document: PDFDocument, entries: [(title: String, page: Int)]) throws -> PDFDocument {
-        // The tree: title → (page, children in order).
-        struct Node { var title: String; var page: Int; var children: [(String, Int)] = [] }
-        var top: [Node] = []
-        for existing in outline(document) where existing.depth <= 1 {
-            if existing.depth == 0 {
-                top.append(Node(title: existing.title, page: max(0, existing.page - 1)))
-            } else if !top.isEmpty {
-                top[top.count - 1].children.append((existing.title, max(0, existing.page - 1)))
-            }
-        }
+        var top = OutlineNode.all(in: document)
         for entry in entries {
             guard (0..<document.pageCount).contains(entry.page) else {
                 throw PDFToolsError.badPages("The document has \(document.pageCount) pages; page \(entry.page + 1) does not exist")
@@ -74,45 +65,15 @@ public extension PDFTools {
             }
             if parts.count == 2 {
                 if let index = top.firstIndex(where: { $0.title == parts[0] }) {
-                    top[index].children.append((leaf, entry.page))
+                    top[index].children.append(OutlineNode(title: leaf, page: entry.page))
                 } else {
-                    top.append(Node(title: parts[0], page: entry.page, children: [(leaf, entry.page)]))
+                    top.append(OutlineNode(title: parts[0], page: entry.page, children: [OutlineNode(title: leaf, page: entry.page)]))
                 }
             } else {
-                top.append(Node(title: leaf, page: entry.page))
+                top.append(OutlineNode(title: leaf, page: entry.page))
             }
         }
 
-        func dictionary(_ title: String, _ page: Int, _ children: [(String, Int)]) -> [String: Any] {
-            var node: [String: Any] = ["Title": title, "Destination": page + 1]
-            if !children.isEmpty { node["Children"] = children.map { ["Title": $0.0, "Destination": $0.1 + 1] } }
-            return node
-        }
-        let tree: [String: Any] = ["Children": top.map { dictionary($0.title, $0.page, $0.children) }]
-
-        // Re-render with the outline set at the Core Graphics level.
-        let data = NSMutableData()
-        guard let consumer = CGDataConsumer(data: data as CFMutableData),
-              let context = CGContext(consumer: consumer, mediaBox: nil, nil) else {
-            throw PDFToolsError.writeFailed("Could not start a PDF context")
-        }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            let media = page.bounds(for: .mediaBox)
-            let rotated = page.rotation % 180 != 0
-            var box = CGRect(x: 0, y: 0,
-                             width: rotated ? media.height : media.width,
-                             height: rotated ? media.width : media.height)
-            let info = [kCGPDFContextMediaBox as String: NSData(bytes: &box, length: MemoryLayout<CGRect>.size)]
-            context.beginPDFPage(info as CFDictionary)
-            page.draw(with: .mediaBox, to: context)
-            context.endPDFPage()
-        }
-        CGPDFContextSetOutline(context, tree as CFDictionary)
-        context.closePDF()
-        guard let out = PDFDocument(data: data as Data) else {
-            throw PDFToolsError.writeFailed("The re-rendered document could not be read back")
-        }
-        return out
+        return try overlay(document, outline: top) { _, _, _ in }
     }
 }

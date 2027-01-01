@@ -41,14 +41,22 @@ public extension PDFTools {
     /// note became an icon with its text gone, a link stopped being one and
     /// a form stopped being fillable — the words of a note simply vanished.
     /// They are drawn hidden and carried across to the new page instead,
-    /// moved by the same transform the page's content was.
+    /// moved by the same transform the page's content was. The table of
+    /// contents comes across too, every level of it.
     static func overlay(_ document: PDFDocument,
                         ink: (Int, CGContext, CGRect) -> Void) throws -> PDFDocument {
+        try overlay(document, outline: OutlineNode.all(in: document), ink: ink)
+    }
+
+    /// The same, with a table of contents of the caller's in place of the document's own.
+    internal static func overlay(_ document: PDFDocument, outline: [OutlineNode],
+                                 ink: (Int, CGContext, CGRect) -> Void) throws -> PDFDocument {
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: nil, nil) else {
             throw PDFToolsError.writeFailed("Could not start a PDF context")
         }
+        let links = innerLinks(in: document)
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
             let media = page.bounds(for: .mediaBox)
@@ -67,14 +75,43 @@ public extension PDFTools {
             context.saveGState()
             ink(index, context, box)
             context.restoreGState()
+            for (number, link) in links.enumerated() {
+                let name = "place-\(number)" as CFString
+                if link.to == index { context.addDestination(name, at: link.point) }
+                if link.from == index { context.setDestination(name, for: link.area) }
+            }
             context.endPDFPage()
         }
+        if !outline.isEmpty { CGPDFContextSetOutline(context, OutlineNode.dictionary(outline)) }
         context.closePDF()
         guard let out = PDFDocument(data: data as Data) else {
             throw PDFToolsError.writeFailed("The re-rendered document could not be read back")
         }
         carryAnnotations(from: document, to: out)
+        // Its title, author and the rest.
+        out.documentAttributes = document.documentAttributes
         return out
+    }
+
+    /// Every link from one place in a document to another, with both ends
+    /// where the re-rendered pages have them.
+    ///
+    /// These are written by Core Graphics along with the page. PDFKit saves
+    /// a link added to a page without the page it goes to, so that it looks
+    /// right until the file is opened again, and then goes nowhere.
+    private static func innerLinks(in document: PDFDocument) -> [(from: Int, area: CGRect, to: Int, point: CGPoint)] {
+        (0..<document.pageCount).flatMap { index -> [(from: Int, area: CGRect, to: Int, point: CGPoint)] in
+            guard let page = document.page(at: index) else { return [] }
+            return page.annotations.compactMap { annotation in
+                guard let place = annotation.destination, let target = place.page else { return nil }
+                let number = document.index(for: target), media = target.bounds(for: .mediaBox)
+                guard number < document.pageCount else { return nil }
+                // A place can say only how far down it is, or only which page.
+                let point = CGPoint(x: place.point.x == kPDFDestinationUnspecifiedValue ? media.minX : place.point.x,
+                                    y: place.point.y == kPDFDestinationUnspecifiedValue ? media.maxY : place.point.y)
+                return (index, annotation.bounds.applying(page.transform(for: .mediaBox)), number, point.applying(target.transform(for: .mediaBox)))
+            }
+        }
     }
 
     /// Copies every annotation onto the re-rendered pages, where the
@@ -91,6 +128,8 @@ public extension PDFTools {
             let transform = page.transform(for: .mediaBox)
             for annotation in page.annotations where annotation.type != "Popup" {
                 guard let type = annotation.type else { continue }
+                // Written with the page, by `overlay`.
+                if annotation.destination?.page != nil { continue }
                 let properties = annotation.annotationKeyValues.filter { key, _ in
                     !["/P", "/Rect", "/Popup", "/Parent"].contains("\(key.base)")
                 }

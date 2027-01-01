@@ -34,18 +34,41 @@ public extension PDFTools {
         public var pageSize: CGSize?
         /// Margin on all sides, in points (ignored for the long page).
         public var margin: Double
+        /// A margin for each side, for a page that wants them unequal. Wins
+        /// over `margin`.
+        public var margins: HTMLMargins?
+        /// Whether the page's own scripts run. Off for a page built out of
+        /// somebody's document, where a script could only be a stranger's.
+        public var runsScripts: Bool
         /// Seconds to let scripts settle after the page finishes loading.
         public var settle: TimeInterval
         /// Seconds before an unresponsive load is abandoned.
         public var timeout: TimeInterval
 
-        public init(paper: PageSize? = .a4, pageSize: CGSize? = nil, margin: Double = 36,
-                    settle: TimeInterval = 2, timeout: TimeInterval = 60) {
+        public init(paper: PageSize? = .a4, pageSize: CGSize? = nil, margin: Double = 36, margins: HTMLMargins? = nil,
+                    settle: TimeInterval = 2, timeout: TimeInterval = 60, runsScripts: Bool = true) {
             self.paper = paper
             self.pageSize = pageSize
             self.margin = margin
+            self.margins = margins
+            self.runsScripts = runsScripts
             self.settle = settle
             self.timeout = timeout
+        }
+    }
+
+    /// The space left at each edge of a page, in points.
+    struct HTMLMargins: Sendable, Equatable {
+        public var top: Double
+        public var left: Double
+        public var bottom: Double
+        public var right: Double
+
+        public init(top: Double, left: Double, bottom: Double, right: Double) {
+            self.top = top
+            self.left = left
+            self.bottom = bottom
+            self.right = right
         }
     }
 
@@ -58,8 +81,11 @@ public extension PDFTools {
         // A window materialises AppKit enough for WebKit to lay out.
         _ = NSApplication.shared
         let paperSize = options.pageSize ?? options.paper?.points ?? CGSize(width: 794, height: 1123)
-        let view = WKWebView(frame: CGRect(origin: .zero,
-                                           size: CGSize(width: paperSize.width - 2 * options.margin, height: paperSize.height)))
+        let margins = options.margins ?? HTMLMargins(top: options.margin, left: options.margin, bottom: options.margin, right: options.margin)
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = options.runsScripts
+        let view = WKWebView(frame: CGRect(origin: .zero, size: CGSize(width: paperSize.width - margins.left - margins.right, height: paperSize.height)),
+                             configuration: configuration)
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = view
 
@@ -85,7 +111,7 @@ public extension PDFTools {
 
         guard options.pageSize != nil || options.paper != nil else { return try await longPage(view) }
         if options.pageSize != nil { try await unshrink(view) }
-        return try await printed(view, in: window, paper: paperSize, margin: options.margin)
+        return try await printed(view, in: window, paper: paperSize, margins: margins)
     }
 
     /// WebKit's print path lays a page out 1.25× wider than the paper and
@@ -118,7 +144,7 @@ public extension PDFTools {
 
     /// Real pagination through the print system, saved straight to PDF.
     @MainActor
-    private static func printed(_ view: WKWebView, in window: NSWindow, paper: CGSize, margin: Double) async throws -> Data {
+    private static func printed(_ view: WKWebView, in window: NSWindow, paper: CGSize, margins: HTMLMargins) async throws -> Data {
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("pdftools-html-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -128,8 +154,8 @@ public extension PDFTools {
             .jobSavingURL: out,
         ])
         info.paperSize = paper
-        info.topMargin = margin; info.bottomMargin = margin
-        info.leftMargin = margin; info.rightMargin = margin
+        info.topMargin = margins.top; info.bottomMargin = margins.bottom
+        info.leftMargin = margins.left; info.rightMargin = margins.right
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.isHorizontallyCentered = false

@@ -296,4 +296,90 @@ final class InkSurvivalTests: XCTestCase {
         XCTAssertEqual(Fitting.largestSize(for: CGSize(width: 200, height: 120), at: 100, angle: 0,
                                            within: CGSize(width: 100, height: 600)), 50, accuracy: 0.001)
     }
+
+    /// A link from page 1 to a place on page 2, which is how a table of
+    /// contents works. Saved and opened again, since that is when it was lost.
+    func testALinkInsideTheDocumentStillGoesSomewhere() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let context = try XCTUnwrap(CGContext(consumer: try XCTUnwrap(CGDataConsumer(data: data as CFMutableData)), mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.setDestination("second" as CFString, for: CGRect(x: 20, y: 300, width: 100, height: 20))
+        context.endPDFPage()
+        context.beginPDFPage(nil)
+        context.addDestination("second" as CFString, at: CGPoint(x: 30, y: 250))
+        context.endPDFPage()
+        context.closePDF()
+        let stamped = try PDFTools.watermark(try XCTUnwrap(PDFDocument(data: data as Data)), text: "DRAFT")
+        let saved = try XCTUnwrap(PDFDocument(data: try XCTUnwrap(stamped.dataRepresentation())))
+
+        let links = try XCTUnwrap(saved.page(at: 0)).annotations.filter { $0.type == "Link" }
+        XCTAssertEqual(links.count, 1)
+        let link = try XCTUnwrap(links.first), place = try XCTUnwrap(link.destination)
+        XCTAssertEqual(link.bounds.minX, 20, accuracy: 1)
+        XCTAssertEqual(link.bounds.minY, 300, accuracy: 1)
+        XCTAssertEqual(saved.index(for: try XCTUnwrap(place.page)), 1)
+        XCTAssertEqual(place.point.y, 250, accuracy: 1)
+    }
+
+    // MARK: The table of contents
+
+    /// Three pages, the second turned on its side, with entries three deep and one that leads out to the web.
+    private func withContents() throws -> PDFDocument {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let context = try XCTUnwrap(CGContext(consumer: try XCTUnwrap(CGDataConsumer(data: data as CFMutableData)), mediaBox: &box, nil))
+        for _ in 0..<3 { context.beginPDFPage(nil); context.endPDFPage() }
+        let entry = { (title: String, page: Int, top: Double, under: [[String: Any]]) -> [String: Any] in
+            var made: [String: Any] = ["Title": title, "Destination": page, "DestinationRect": CGRect(x: 10, y: top, width: 0, height: 0).dictionaryRepresentation]
+            if !under.isEmpty { made["Children"] = under }
+            return made
+        }
+        let web: [String: Any] = ["Title": "Web", "Destination": try XCTUnwrap(URL(string: "https://example.com/")) as CFURL]
+        let tree = [entry("One", 1, 350, [entry("One one", 2, 200, [entry("Deep", 3, 120, [])])]), entry("Zwei é 日本", 3, 90, []), web]
+        CGPDFContextSetOutline(context, ["Children": tree] as CFDictionary)
+        context.closePDF()
+        let made = try XCTUnwrap(PDFDocument(data: data as Data))
+        XCTAssertEqual(PDFTools.outline(made).count, 5)
+        return made
+    }
+
+    private func saved(_ document: PDFDocument) throws -> PDFDocument {
+        try XCTUnwrap(PDFDocument(data: try XCTUnwrap(document.dataRepresentation())))
+    }
+
+    func testTheContentsSurviveAWatermarkAndNumbers() throws {
+        for stamped in [try PDFTools.watermark(try withContents(), text: "DRAFT"), try PDFTools.number(try withContents())] {
+            let out = try saved(stamped), entries = PDFTools.outline(out)
+            XCTAssertEqual(entries.map(\.title), ["One", "One one", "Deep", "Zwei é 日本", "Web"])
+            XCTAssertEqual(entries.map(\.page), [1, 2, 3, 3, 0])
+            XCTAssertEqual(entries.map(\.depth), [0, 1, 2, 0, 0])
+            let root = try XCTUnwrap(out.outlineRoot)
+            XCTAssertEqual(try XCTUnwrap(root.child(at: 1)?.destination).point.y, 90, accuracy: 1)
+            XCTAssertEqual((root.child(at: 2)?.action as? PDFActionURL)?.url?.absoluteString, "https://example.com/")
+        }
+    }
+
+    func testTheTitleAndAuthorSurviveAWatermark() throws {
+        let doc = try withContents()
+        doc.documentAttributes = [PDFDocumentAttribute.titleAttribute: "Plans", PDFDocumentAttribute.authorAttribute: "A Writer"]
+        let out = try saved(try PDFTools.watermark(doc, text: "DRAFT"))
+        XCTAssertEqual(out.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, "Plans")
+        XCTAssertEqual(out.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String, "A Writer")
+        XCTAssertEqual(PDFTools.outline(out).count, 5)
+    }
+
+    func testAddingToTheContentsKeepsWhatWasThereAndWhatIsOnThePages() throws {
+        let out = try saved(try PDFTools.addOutline(try withContents(), entries: [("Last", 2), ("One>More", 0)]))
+        XCTAssertEqual(PDFTools.outline(out).map(\.title), ["One", "One one", "Deep", "More", "Zwei é 日本", "Web", "Last"])
+        try assertAnnotationsSurvive(try PDFTools.addOutline(try annotated(), entries: [("Start", 0)]))
+    }
+
+    /// Core Graphics writes none of it when one entry has nowhere to go.
+    func testAnEntryThatLeadsNowhereDoesNotLoseTheRest() throws {
+        let nodes = [OutlineNode(title: "Part", children: [OutlineNode(title: "Inside", page: 2)]), OutlineNode(title: ""), OutlineNode(title: "First", page: 0)]
+        let out = try saved(try PDFTools.overlay(try withContents(), outline: nodes) { _, _, _ in })
+        XCTAssertEqual(PDFTools.outline(out).map(\.title), ["Part", "Inside", "", "First"])
+        XCTAssertEqual(PDFTools.outline(out).map(\.page), [3, 3, 3, 1])
+    }
 }
