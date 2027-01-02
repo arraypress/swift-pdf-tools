@@ -170,12 +170,7 @@ public extension PDFTools {
     }
 
     private static func firstMatch(of query: String, in document: PDFDocument, page: Int?) -> (page: Int, bounds: CGRect)? {
-        for selection in document.findString(query, withOptions: .caseInsensitive) {
-            guard let p = selection.pages.first, let index = pageIndex(of: p, in: document) else { continue }
-            if let page, index != page { continue }
-            return (index, selection.bounds(for: p))
-        }
-        return nil
+        found(query, in: document).first { page == nil || $0.index == page }.map { ($0.index, $0.bounds) }
     }
 
     static func pageIndex(of page: PDFPage, in document: PDFDocument) -> Int? {

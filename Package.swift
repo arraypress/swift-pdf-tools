@@ -6,14 +6,20 @@ import PackageDescription
 let package = Package(
     name: "PDFTools",
     platforms: [
-        .macOS(.v14), .iOS(.v17),
+        .macOS(.v14), .iOS(.v17), .tvOS(.v17),
     ],
     products: [
         .library(name: "PDFTools", targets: ["PDFTools"]),
+        // Apart from the tools, for what only reads: nothing of WebKit comes along.
+        .library(name: "PDFText", targets: ["PDFText"]),
     ],
     targets: [
-        .target(name: "PDFTools"),
-        .testTarget(name: "PDFToolsTests", dependencies: ["PDFTools"]),
+        .target(name: "PDFText"),
+        .target(name: "PDFTools", dependencies: ["PDFText"]),
+        // Pages written by hand for the tests, which both of them need.
+        .target(name: "TestPages", path: "Tests/TestPages"),
+        .testTarget(name: "PDFTextTests", dependencies: ["PDFText", "TestPages"]),
+        .testTarget(name: "PDFToolsTests", dependencies: ["PDFTools", "TestPages"]),
     ]
 )
 

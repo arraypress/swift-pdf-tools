@@ -12,6 +12,7 @@
 
 import Foundation
 import PDFKit
+import PDFText
 
 public extension PDFTools {
 
@@ -26,22 +27,24 @@ public extension PDFTools {
     }
 
     /// The document's text, optionally only from `pages` (zero-based).
+    ///
+    /// With the letters `PDFPage.string` leaves out, 1,772 as 1,72: see `PageText`.
     static func text(_ document: PDFDocument, pages: [Int]? = nil) throws -> String {
         try indices(pages, in: document)
-            .compactMap { document.page(at: $0)?.string }
+            .compactMap { document.page(at: $0).map { PageText($0).string } }
+            // A page without words leaves no empty line.
+            .filter { !$0.isEmpty }
             .joined(separator: "\n")
     }
 
     /// Every match of `query`, case-insensitively, with page and box.
     static func find(_ query: String, in document: PDFDocument) -> [Match] {
-        document.findString(query, withOptions: .caseInsensitive).compactMap { selection in
-            guard let page = selection.pages.first, let index = pageIndex(of: page, in: document) else { return nil }
-            let media = page.bounds(for: .mediaBox)
-            let bounds = selection.bounds(for: page)
-            return Match(page: index + 1,
+        found(query, in: document).map { found in
+            let media = found.page.bounds(for: .mediaBox), bounds = found.bounds
+            return Match(page: found.index + 1,
                          rect: CGRect(x: bounds.minX - media.minX, y: media.maxY - bounds.maxY,
                                       width: bounds.width, height: bounds.height),
-                         text: selection.string ?? query)
+                         text: found.text)
         }
     }
 }

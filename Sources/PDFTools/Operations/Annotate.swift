@@ -48,12 +48,9 @@ public extension PDFTools {
                        pages: [Int]? = nil) throws -> [Match] {
         let wanted = try indices(pages, in: document)
         var marked: [Match] = []
-        for selection in document.findString(query, withOptions: .caseInsensitive) {
-            for line in selection.selectionsByLine() {
-                guard let page = line.pages.first,
-                      let index = pageIndex(of: page, in: document),
-                      wanted.contains(index) else { continue }
-                let bounds = line.bounds(for: page)
+        for found in found(query, in: document) {
+            for line in found.lines where wanted.contains(line.index) {
+                let page = line.page, index = line.index, bounds = line.bounds
                 let annotation = PDFAnnotation(bounds: bounds, forType: style.annotationType, withProperties: nil)
                 annotation.color = Self.resolvedColor(color ?? Self.defaultMarkupColor(style))
                 annotation.contents = query
@@ -62,7 +59,7 @@ public extension PDFTools {
                 marked.append(Match(page: index + 1,
                                     rect: CGRect(x: bounds.minX - media.minX, y: media.maxY - bounds.maxY,
                                                  width: bounds.width, height: bounds.height),
-                                    text: line.string ?? query))
+                                    text: line.text))
             }
         }
         guard !marked.isEmpty else {
@@ -121,10 +118,9 @@ public extension PDFTools {
     @discardableResult
     static func link(_ document: PDFDocument, query: String, url: URL) throws -> [Match] {
         var linked: [Match] = []
-        for selection in document.findString(query, withOptions: .caseInsensitive) {
-            for line in selection.selectionsByLine() {
-                guard let page = line.pages.first, let index = pageIndex(of: page, in: document) else { continue }
-                let bounds = line.bounds(for: page)
+        for found in found(query, in: document) {
+            for line in found.lines {
+                let page = line.page, index = line.index, bounds = line.bounds
                 let annotation = PDFAnnotation(bounds: bounds, forType: .link, withProperties: nil)
                 annotation.action = PDFActionURL(url: url)
                 page.addAnnotation(annotation)
@@ -132,7 +128,7 @@ public extension PDFTools {
                 linked.append(Match(page: index + 1,
                                     rect: CGRect(x: bounds.minX - media.minX, y: media.maxY - bounds.maxY,
                                                  width: bounds.width, height: bounds.height),
-                                    text: line.string ?? query))
+                                    text: line.text))
             }
         }
         guard !linked.isEmpty else {

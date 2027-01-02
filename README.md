@@ -23,6 +23,21 @@ print("signed page \(where.page) at \(where.rect)")   // points, top-left origin
 - 🔐 **Security** — `protect` (user + owner password) and `unlocked`: writing an unlocked `PDFDocument` back to disk *keeps* its encryption, so the password-free copy comes from moving the pages into a fresh document
 - 🖼️ **Raster** — `render` pages to images, `fromImages` (a4 / letter / fit), `compress`, which shrinks the pictures and leaves the words alone, and `flatten`, which turns each page into one picture; both write **whichever version is smaller** and say which they kept
 
+## PDFText: a page's words, with every digit
+
+Of two equal letters side by side, `PDFPage.string` can have only one: 1,772 comes out as 1,72, and nothing says so. It happens in files macOS itself has written, where letters are spaced out and a row of a table was drawn in one go. They are rare, but in such a table many figures are wrong. `PDFText` is a product of its own, for anything that reads a PDF and needs the figures right:
+
+```swift
+import PDFText
+
+let words = PageText(page)          // a PDFPage
+words.string                        // page.string, with the missing letters put back
+words.restored                      // which ones those were
+words.bounds(of: range)             // where they stand
+```
+
+How many letters there are is read from the page's own drawing instructions. `text`, `find`, and the words `sign` and `markup` look for, all go through it, so "1,772" is found where it is printed.
+
 ## The honest notes
 
 - A signature placed here is a **stamped image**, flattened into the page — not a cryptographic signature.
@@ -82,7 +97,7 @@ lost, and takes 0.08 s.
 
 ## Requirements
 
-macOS 14+ / iOS 17+, Swift 6. PDFKit, Core Graphics, Core Text, ImageIO — nothing third-party.
+macOS 14+ / iOS 17+, and tvOS 17+ for `PDFText`, Swift 6. PDFKit, Core Graphics, Core Text, ImageIO — nothing third-party.
 
 ## License
 
