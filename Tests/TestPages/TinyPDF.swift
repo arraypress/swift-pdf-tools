@@ -48,7 +48,9 @@ public enum TinyPDF {
     }
 
     /// Rows of a table as a program on the Mac draws them: all of a row's letters in one call, with a gap between the columns.
-    public static func drawn(_ rows: [[String]]) throws -> PDFPage {
+    ///
+    /// - Parameter columns: How far in each column begins.
+    public static func drawn(_ rows: [[String]], columns: [Double]? = nil) throws -> PDFPage {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!, font = CTFontCreateWithName("Helvetica" as CFString, 10, nil)
@@ -56,7 +58,7 @@ public enum TinyPDF {
         for (row, words) in rows.enumerated() {
             var glyphs: [CGGlyph] = [], places: [CGPoint] = []
             for (column, word) in words.enumerated() {
-                var letters = Array(word.utf16), own = [CGGlyph](repeating: 0, count: letters.count), x = 72 + Double(column) * 60
+                var letters = Array(word.utf16), own = [CGGlyph](repeating: 0, count: letters.count), x = 72 + (columns?[column] ?? Double(column) * 60)
                 CTFontGetGlyphsForCharacters(font, &letters, &own, letters.count)
                 for var glyph in own {
                     glyphs.append(glyph)

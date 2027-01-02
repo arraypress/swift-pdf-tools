@@ -39,6 +39,25 @@ struct PageTextTests {
         #expect(lines(text.string) == rows.map { $0.joined(separator: " ") })
     }
 
+    /// PDFKit stretches a letter over the gap beside it: the first of the last column, and the first of the second where that is near.
+    @Test func lettersStretchedOverAGapAreNotInTheWay() throws {
+        for card in ["4111111111111111", "5500000000000004", "4012888888881881", "6011000990139424"] {
+            #expect(PageText(try TinyPDF.drawn([["1", card, "OK"]], columns: [0, 100, 200])).string.contains(card))
+        }
+        #expect(PageText(try TinyPDF.drawn([["A", "110001.00", "OK"]], columns: [0, 20, 105])).string.contains("110001.00"))
+    }
+
+    /// The last of a column and the first of the next are the same, and are not side by side.
+    @Test func columnsThatMeetInTheSameLetterStayApart() throws {
+        for row in [["1", "1151", "OK"], ["A", "4715", "55", "5066"], ["H", "17511", "1", "1051411"], ["3", "5454", "4505"]] {
+            #expect(lines(PageText(try TinyPDF.drawn([row])).string) == [row.joined(separator: " ")])
+        }
+        // So near that PDFKit reads no space.
+        #expect(PageText(try TinyPDF.drawn([["1", "1100", "OK"]], columns: [0, 13, 105])).string.filter { $0 != " " } == "11100OK")
+        let near = PageText(try TinyPDF.drawn([["K", "5110414", "1", "110405.00"]], columns: [0, 30, 100.7, 118.6])).string
+        #expect(near.contains("5110414") && near.contains("110405.00"))
+    }
+
     @Test func wordsAreWholeToo() throws {
         #expect(PageText(try TinyPDF.page(TinyPDF.set("committee feed"))).string == "committee feed")
     }
